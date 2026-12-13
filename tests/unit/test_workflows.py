@@ -707,3 +707,18 @@ def test_summary_template_canonicalizes_channels_and_tools():
     assert "телеграм" not in out
     assert out.count("Notion") == 1
     assert "нотион" not in out
+
+
+@pytest.mark.parametrize("lang", ["en", "ru"])
+def test_v4_offline_outputs_are_distinct_and_grounded(mock_llm, lang):
+    workflow = build("v4", llm=mock_llm)
+    session = workflow.new_session()
+    session.state.conversation.language = lang
+    session.state.point_a.business_type = "Studio Lotus"
+    session.state.point_b.success_metric = "25 bookings"
+    workflow._emit_specs(session)
+    documents = [session.clarity_doc, session.business_spec, session.dev_spec]
+    assert len(set(documents)) == 3
+    assert all("Studio Lotus" in doc for doc in documents)
+    assert "25 bookings" in session.business_spec
+    assert "## Acceptance criteria" in session.dev_spec

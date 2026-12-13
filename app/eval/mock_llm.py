@@ -19,6 +19,8 @@ import re
 from typing import Any
 
 from ..llm import LLMResponse
+from ..workflows.common_prompts import BUSINESS_SPEC_PROMPT, DEV_SPEC_PROMPT, SPEC_COVERAGE_SCAN_PROMPT
+from ..workflows.v4_clarity import CLARITY_DOC_PROMPT, DEV_BRIEF_PROMPT
 
 
 # -------- pattern → field extractor --------
@@ -419,11 +421,35 @@ def mock_responder(system, messages: list[dict], tools: list[dict] | None) -> LL
         patch = _extract_patch(last_user, prev_bot)
         return LLMResponse(text="", tool_use={"name": "update_state", "input": patch})
 
-    # 2a. DEV_COVERAGE scanner — return complete=true so the simulator drives the
-    #     workflow through to spec emission without needing case-specific question
-    #     handling in offline tests. (Real Claude exercises the full scanner loop.)
-    if "проверить достаточно ли информации" in sys_text or "DEV_COVERAGE" in sys_text:
+    # Match the actual task prefix. Spec instructions mention DEV_COVERAGE
+    # too, and the workflow may append skill text or retry instructions.
+    if sys_text.startswith(tuple(SPEC_COVERAGE_SCAN_PROMPT.values())):
         return LLMResponse(text='{"complete": true}')
+
+    if sys_text.startswith(tuple(DEV_SPEC_PROMPT.values())):
+        payload = json.loads(last_user)
+        # V2 and V4 wrap the state alongside the transcript. V3 sends it directly.
+        return LLMResponse(text=_render_dev_spec(payload.get("state", payload)))
+
+    if sys_text.startswith(tuple(BUSINESS_SPEC_PROMPT.values())):
+        return LLMResponse(text=_render_business_spec(json.loads(last_user)))
+
+    if sys_text.startswith(tuple(CLARITY_DOC_PROMPT.values())):
+        state = json.loads(last_user)
+        business = state["point_a"].get("business_type") or "—"
+        goal = state["point_b"].get("desired_outcome") or "—"
+        if sys_text.startswith(CLARITY_DOC_PROMPT["en"]):
+            return LLMResponse(text=f"# Your business\n{business}\n\n## Your goal\n{goal}")
+        return LLMResponse(text=f"# Ваш бизнес\n{business}\n\n## Ваша цель\n{goal}")
+
+    if sys_text.startswith(tuple(DEV_BRIEF_PROMPT.values())):
+        state = json.loads(last_user)
+        business = state["point_a"].get("business_type") or "—"
+        goal = state["point_b"].get("desired_outcome") or "—"
+        metric = state["point_b"].get("success_metric") or "—"
+        if sys_text.startswith(DEV_BRIEF_PROMPT["en"]):
+            return LLMResponse(text=f"# Developer Brief — {business}\n{goal}\n\n## Success criteria\n{metric}")
+        return LLMResponse(text=f"# Краткое описание — {business}\n{goal}\n\n## Критерии успеха\n{metric}")
 
     # 2a.5 ANALYSIS scanner — always go straight to propose_options (no gap-fill
     #      in mock; live runs exercise the full scanner loop with real LLM).
@@ -471,20 +497,6 @@ def mock_responder(system, messages: list[dict], tools: list[dict] | None) -> LL
     #     offline simulator runs reach DONE; live runs use real LLM.
     if "проджект-менеджер" in sys_text and "user_message" in sys_text:
         return LLMResponse(text='{"intent": "confirm"}')
-
-    # 2. Spec writers
-    if "Implementation Spec" in sys_text and "senior solutions architect" in sys_text:
-        try:
-            state = json.loads(last_user)
-        except Exception:
-            state = {}
-        return LLMResponse(text=_render_dev_spec(state))
-    if "Что мы делаем — простыми словами" in sys_text and "технический писатель" in sys_text:
-        try:
-            state = json.loads(last_user)
-        except Exception:
-            state = {}
-        return LLMResponse(text=_render_business_spec(state))
 
     # 3. Mom-Test follow-up
     if "Mom Test" in sys_text:

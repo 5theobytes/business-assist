@@ -88,9 +88,14 @@ def test_responder_routes_to_extractor_when_tools_present():
     assert "excel" in resp.tool_use["input"]["point_a"]["tools_in_use"]
 
 
+@pytest.mark.parametrize("workflow", ["v2", "v3", "v4"])
 @pytest.mark.parametrize("persona", PERSONAS, ids=lambda persona: persona.name)
-def test_v4_offline_simulation_completes(persona):
-    result = simulate("v4", persona)
+def test_offline_simulation_writes_documents(workflow, persona):
+    result = simulate(workflow, persona)
     assert result.completed, result.final_state["conversation"]["phase"]
-    assert result.business_spec
-    assert result.dev_spec
+    business = result.final_state["point_a"]["business_type"]
+    assert business
+    assert business in result.business_spec
+    assert business in result.dev_spec
+    assert "## Functional requirements" in result.dev_spec
+    assert "## Acceptance criteria" in result.dev_spec
