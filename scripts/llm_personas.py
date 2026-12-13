@@ -365,8 +365,7 @@ def _parse_qa_json(text: str) -> dict:
     t = text.strip()
     if t.startswith("```"):
         lines = t.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
+        lines = lines[1:]
         if lines and lines[-1].strip().startswith("```"):
             lines = lines[:-1]
         t = "\n".join(lines).strip()

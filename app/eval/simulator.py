@@ -25,6 +25,7 @@ class SimulationResult:
     final_state: dict | None = None
     business_spec: str | None = None
     dev_spec: str | None = None
+    clarity_doc: str | None = None
     completed: bool = False
     turn_count: int = 0
     duration_s: float = 0.0
@@ -72,6 +73,7 @@ def simulate(
         final_state=session.state.model_dump(mode="json"),
         business_spec=session.business_spec,
         dev_spec=session.dev_spec,
+        clarity_doc=session.clarity_doc,
         completed=workflow.is_done(session),
         turn_count=session.state.conversation.turn_count,
         duration_s=duration,

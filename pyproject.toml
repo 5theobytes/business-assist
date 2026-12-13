@@ -20,29 +20,15 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["app"]
+source = ["app", "scripts"]
 branch = true
-omit = [
-    "app/__pycache__/*",
-    "app/eval/*",
-    "app/workflows/v4_clarity.py",
-    "app/workflows/v2_adaptive.py",
-    "tmp/*",
-]
 
 [tool.coverage.report]
-fail_under = 80
+fail_under = 100
 show_missing = true
 skip_empty = true
-exclude_lines = [
-    "pragma: no cover",
-    "def __repr__",
-    "if __name__ == .__main__.",
-    "raise NotImplementedError",
-    "pass",
-    "\\.\\.\\.",
-    "if TYPE_CHECKING:",
-]
+exclude_lines = []
+partial_branches = []
 
 [tool.coverage.html]
 directory = "htmlcov"

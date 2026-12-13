@@ -230,12 +230,7 @@ def reply(
     if not cleaned_message.strip():
         _get_store().save(session, telegram_chat_id=telegram_chat_id)
         _trigger_sheets_sync()
-        last_q = next(
-            (m["content"] for m in reversed(session.transcript) if m["role"] == "assistant"),
-            "",
-        )
-        ack = "Спасибо, записала комментарий — продолжим."
-        return f"{ack}\n\n{last_q}" if last_q else ack
+        return _comment_ack(session)
 
     if session.state.conversation.phase == Phase.SCREENING:
         text = _handle_screening_turn(session, cleaned_message)
@@ -337,6 +332,14 @@ def _handle_screening_turn(session: WorkflowSession, user_message: str) -> str:
     return out
 
 
+def _comment_ack(session: WorkflowSession) -> str:
+    ack = ("Thanks for the feedback. Let's continue."
+           if session.state.conversation.language == "en"
+           else "Спасибо, записала комментарий — продолжим.")
+    last_q = _last_role(session, "assistant")
+    return f"{ack}\n\n{last_q}" if last_q else ack
+
+
 def _handle_workflow_turn(
     session: WorkflowSession,
     user_message: str,
@@ -356,9 +359,9 @@ def _handle_workflow_turn(
             last_user=user_message,
         )
         rationale = verdict["rationale"]
-        if verdict["answer_text"] is not None:
-            answer_part = verdict["answer_text"]
         comment_part = verdict["comment_text"]
+        # If the splitter found neither span, fall back to the original message.
+        answer_part = verdict["answer_text"] or ("" if comment_part else user_message)
     except Exception:  # noqa: BLE001 — splitter must never break the chat
         pass
 
@@ -372,7 +375,7 @@ def _handle_workflow_turn(
             session.id, turn=turn, kind="comment", text=comment_part, rationale=rationale,
         )
 
-    text = wf.respond(session, answer_part)
+    text = wf.respond(session, answer_part) if answer_part.strip() else _comment_ack(session)
     _get_store().save(session, telegram_chat_id=telegram_chat_id)
     _trigger_sheets_sync()
     return text

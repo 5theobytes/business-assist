@@ -15,18 +15,22 @@ from .workflows import WorkflowSession
 
 class SessionStore(ABC):
     @abstractmethod
-    def save(self, session: WorkflowSession, *, telegram_chat_id: int | None = None) -> None: ...
+    def save(self, session: WorkflowSession, *, telegram_chat_id: int | None = None) -> None:
+        """Persist the session and its optional chat association."""
 
     @abstractmethod
-    def load(self, session_id: str) -> WorkflowSession | None: ...
+    def load(self, session_id: str) -> WorkflowSession | None:
+        """Load the session by id, or return None if missing."""
 
     @abstractmethod
-    def find_by_telegram_chat(self, chat_id: int) -> WorkflowSession | None: ...
+    def find_by_telegram_chat(self, chat_id: int) -> WorkflowSession | None:
+        """Look up the session for a Telegram chat, if any."""
 
     @abstractmethod
     def append_classification(
         self, session_id: str, *, turn: int, kind: str, text: str, rationale: str
-    ) -> None: ...
+    ) -> None:
+        """Record an answer or a comment without replacing session data."""
 
 
 def _session_to_dict(session: WorkflowSession, telegram_chat_id: int | None) -> dict[str, Any]:
@@ -36,6 +40,8 @@ def _session_to_dict(session: WorkflowSession, telegram_chat_id: int | None) -> 
         "transcript": list(session.transcript),
         "business_spec": session.business_spec,
         "dev_spec": session.dev_spec,
+        "clarity_doc": session.clarity_doc,
+        "draft_inputs": session.draft_inputs,
         "rule_violations": list(session.rule_violations),
         "telegram_chat_id": telegram_chat_id,
     }
@@ -49,6 +55,8 @@ def _dict_to_session(session_id: str, data: dict[str, Any]) -> WorkflowSession:
         transcript=list(data.get("transcript") or []),
         business_spec=data.get("business_spec"),
         dev_spec=data.get("dev_spec"),
+        clarity_doc=data.get("clarity_doc"),
+        draft_inputs=data.get("draft_inputs"),
         rule_violations=list(data.get("rule_violations") or []),
     )
 

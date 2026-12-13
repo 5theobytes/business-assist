@@ -48,7 +48,7 @@ class LLM(ABC):
         max_tokens: int = 1024,
         temperature: float = 0.7,
     ) -> LLMResponse:
-        ...
+        """Generate the next response using the configured provider."""
 
 
 def _call_with_retry(client: Any, kwargs: dict[str, Any]) -> Any:
@@ -60,12 +60,11 @@ def _call_with_retry(client: Any, kwargs: dict[str, Any]) -> Any:
     """
     from anthropic import APIStatusError, APITimeoutError, RateLimitError
 
-    last_exc: Exception | None = None
-    for attempt in range(ANTHROPIC_MAX_RETRIES + 1):
+    attempt = 0
+    while True:
         try:
             return client.messages.create(**kwargs)
-        except RateLimitError as e:
-            last_exc = e
+        except RateLimitError:
             if attempt >= ANTHROPIC_MAX_RETRIES:
                 log.error("LLM 429 — retries exhausted (%d attempts)", attempt + 1)
                 raise
@@ -78,11 +77,11 @@ def _call_with_retry(client: Any, kwargs: dict[str, Any]) -> Any:
                 attempt + 1, ANTHROPIC_MAX_RETRIES + 1, wait,
             )
             time.sleep(wait)
+            attempt += 1
         except APIStatusError as e:
             status = getattr(e, "status_code", None)
             if status is None or status < 500:
                 raise  # 4xx → fail fast
-            last_exc = e
             if attempt >= ANTHROPIC_MAX_RETRIES:
                 log.error("LLM %s — retries exhausted (%d attempts)", status, attempt + 1)
                 raise
@@ -95,8 +94,8 @@ def _call_with_retry(client: Any, kwargs: dict[str, Any]) -> Any:
                 status, attempt + 1, ANTHROPIC_MAX_RETRIES + 1, wait,
             )
             time.sleep(wait)
-        except APITimeoutError as e:
-            last_exc = e
+            attempt += 1
+        except APITimeoutError:
             if attempt >= ANTHROPIC_MAX_RETRIES:
                 raise
             wait = min(
@@ -108,9 +107,7 @@ def _call_with_retry(client: Any, kwargs: dict[str, Any]) -> Any:
                 attempt + 1, ANTHROPIC_MAX_RETRIES + 1, wait,
             )
             time.sleep(wait)
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("LLM retry loop exited without success")
+            attempt += 1
 
 
 def _parse_response(resp: Any) -> LLMResponse:
@@ -159,15 +156,14 @@ def _call_gemini_with_retry(call: Any) -> Any:
     """
     from google.genai import errors as genai_errors
 
-    last_exc: Exception | None = None
-    for attempt in range(ANTHROPIC_MAX_RETRIES + 1):
+    attempt = 0
+    while True:
         try:
             return call()
         except genai_errors.ClientError as e:
             code = getattr(e, "code", None)
             if code != 429:
                 raise
-            last_exc = e
             if attempt >= ANTHROPIC_MAX_RETRIES:
                 log.error("Gemini 429 — retries exhausted (%d attempts)", attempt + 1)
                 raise
@@ -180,8 +176,8 @@ def _call_gemini_with_retry(call: Any) -> Any:
                 attempt + 1, ANTHROPIC_MAX_RETRIES + 1, wait,
             )
             time.sleep(wait)
-        except genai_errors.ServerError as e:
-            last_exc = e
+            attempt += 1
+        except genai_errors.ServerError:
             if attempt >= ANTHROPIC_MAX_RETRIES:
                 log.error("Gemini 5xx — retries exhausted (%d attempts)", attempt + 1)
                 raise
@@ -194,9 +190,7 @@ def _call_gemini_with_retry(call: Any) -> Any:
                 attempt + 1, ANTHROPIC_MAX_RETRIES + 1, wait,
             )
             time.sleep(wait)
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("Gemini retry loop exited without success")
+            attempt += 1
 
 
 def _strip_schema_for_gemini(schema: dict | None) -> dict[str, Any]:

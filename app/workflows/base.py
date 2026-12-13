@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
 from ..llm import LLM
-from ..state import WorkflowState
+from ..state import Phase, WorkflowState
 
 
 @dataclass
@@ -19,6 +19,34 @@ class WorkflowSession:
     dev_spec: str | None = None
     clarity_doc: str | None = None  # Output A - client clarity document (v4)
     rule_violations: list[dict] = field(default_factory=list)  # for debug / metrics
+
+    # Partial documents belong to one version of the approved requirements.
+    draft_inputs: dict | None = None
+
+    def begin_specs(self, state: dict) -> None:
+        facts = {key: value for key, value in state.items() if key != "conversation"}
+        if self.draft_inputs != facts:
+            self.business_spec = self.dev_spec = self.clarity_doc = None
+            self.draft_inputs = facts
+
+    def pending_specs(self, *, clarity: bool = False) -> str | None:
+        docs = [self.business_spec, self.dev_spec]
+        if clarity:
+            docs.append(self.clarity_doc)
+        if all(docs):
+            self.draft_inputs = None
+            return None
+        conv = self.state.conversation
+        conv.phase = Phase.SPEC_REVIEW
+        conv.confirmed_summary = False
+        conv.ended_at = None
+        text = (
+            "Не все документы готовы. Подтвердите ещё раз, чтобы подготовить недостающие."
+            if conv.language == "ru" else
+            "Some documents are missing. Confirm again to retry just those documents."
+        )
+        self.append("assistant", text, meta={"phase": conv.phase.value, "kind": "spec_retry"})
+        return text
 
     def append(self, role: str, content: str, *, meta: dict | None = None) -> None:
         """Add a transcript entry. Optional `meta` lands as a third dict key

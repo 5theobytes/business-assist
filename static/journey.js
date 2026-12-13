@@ -118,11 +118,11 @@
   }
 
   function createStepNode(question, answer, suggestedOptions, isActive, extraOpts) {
-    stepCount++;
+    var stepIndex = stepCount++;
     var step = document.createElement("div");
     step.className = "journey-step" + (isActive ? " journey-step--active" : "");
     step.setAttribute("role", "article");
-    step.setAttribute("data-step-index", String(stepCount - 1));
+    step.setAttribute("data-step-index", String(stepIndex));
 
     if (extraOpts && extraOpts.isCheckpoint) {
       step.classList.add("journey-step--checkpoint");
@@ -280,7 +280,7 @@
       undoBtn.style.opacity = "0";
       undoBtn.style.transition = "opacity 0.15s";
       undoBtn.addEventListener("click", function () {
-        handleUndo(stepCount - 1);
+        handleUndo(stepIndex);
       });
       card.appendChild(undoBtn);
 
@@ -383,7 +383,7 @@
     fetch("/api/chat/undo", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ session_id: sessionId, target_step: stepIndex }),
+      body: JSON.stringify({ session_id: sessionId, target_step: stepIndex + 1 }),
     })
       .then(function (res) { return res.json(); })
       .then(function (data) {
@@ -408,7 +408,8 @@
         // Re-create the target step as active with returned data
         var extraOpts = {
           isCheckpoint: data.is_checkpoint,
-          allowCustomInput: data.allow_custom_input,
+          // UndoResponse omits allow_custom_input. The restored question still needs an input.
+          allowCustomInput: data.allow_custom_input !== false,
           suggestedOptions: data.suggested_options,
           analysisOptions: data.analysis_options,
         };

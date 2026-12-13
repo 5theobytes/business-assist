@@ -406,8 +406,6 @@ def _has_significant_latin(text: str) -> bool:
     if latin < 40:
         return False
     total = latin + cyrillic
-    if total == 0:
-        return False
     return (latin / total) > 0.50
 
 

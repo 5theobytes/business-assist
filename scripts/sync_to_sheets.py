@@ -557,8 +557,6 @@ def _read_existing_leads_statuses(spreadsheet) -> dict[str, str]:
         status_idx = header.index("статус")
     except ValueError:
         return {}
-    if 0 not in range(len(header)):  # session_id в позиции 0 ожидается
-        return {}
     out: dict[str, str] = {}
     for row in all_rows[1:]:
         if not row:

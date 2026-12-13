@@ -11,6 +11,24 @@ python -m app.eval.competition --workflows v4
 
 The deterministic evaluation uses synthetic personas and a mock model. Outputs go to `eval_runs/`, which is ignored by Git.
 
+## Coverage
+
+From the project root with Python 3.12 and the requirements installed, leave
+live tests disabled. The suite uses local provider doubles and in-process
+HTTP transports. Both application code and maintenance scripts are measured.
+
+```bash
+python -m coverage run -m pytest -q
+python -m coverage report -m
+python -m coverage json -o coverage.json
+python -c 'import json; t = json.load(open("coverage.json"))["totals"]; print(t); assert t["missing_lines"] == t["missing_branches"] == t["excluded_lines"] == 0'
+```
+
+The 100% gate applies to executable statements and branches. Offline
+coverage cannot establish actual provider availability, cost, output quality
+or deployment behaviour. The browser suite has a separate coverage check
+in [tests/browser](browser/).
+
 ## Live integration checks
 
 Live checks require both explicit opt-in and credentials for services you own:

@@ -473,12 +473,7 @@ class AdaptiveStateMachineWorkflow(Workflow):
         session.state.conversation.phase = new_phase
         phase_changed = new_phase != prev_phase
 
-        # 3. If we just transitioned to DONE outside of SPEC_REVIEW path —
-        #    legacy fallback (should rarely hit now).
-        if new_phase == Phase.DONE and prev_phase != Phase.DONE:
-            return self._emit_specs(session)
-
-        # 3b. ANALYSIS — first entry (POINT_B → ANALYSIS transition). Run scanner +
+        # 3. ANALYSIS — first entry (POINT_B → ANALYSIS transition). Run scanner +
         #     options generator and emit options for the owner. Subsequent owner
         #     replies in ANALYSIS are caught by the early return at top of respond().
         if new_phase == Phase.ANALYSIS and prev_phase != Phase.ANALYSIS:
@@ -701,14 +696,11 @@ class AdaptiveStateMachineWorkflow(Workflow):
             verdict = _parse_llm_requirement(resp.text or "")
         except Exception:  # noqa: BLE001 — default to True on failure (safer to keep AI question)
             verdict = {"llm_required": True, "_error": "detector LLM call failed"}
-        llm_req = verdict.get("llm_required")
-        if isinstance(llm_req, bool):
-            resources.llm_required = llm_req
-            # If we just decided AI is not required, scrub any has_llm_key
-            # that the extractor or PM-correction populated speculatively.
-            if llm_req is False:
-                resources.has_llm_key = None
-                resources.llm_provider = None
+        # The parser and the error fallback both supply a boolean.
+        resources.llm_required = verdict["llm_required"]
+        if not resources.llm_required:
+            resources.has_llm_key = None
+            resources.llm_provider = None
 
     # ---- Session-memory extractor ----
 
@@ -1488,35 +1480,40 @@ class AdaptiveStateMachineWorkflow(Workflow):
         transcript_tail = session.transcript[-20:]
         skill_content = load_skill("dual-spec-writer")
 
-        # Бизнес-версия: только state, sanitize на выходе. Имя «разработчик» в финал
-        # точно не должно просочиться (поэтому sanitize, а не только промпт).
-        biz_raw = self.llm.complete(
-            system=BUSINESS_SPEC_PROMPT[lang],
-            messages=[{"role": "user", "content": state_json}],
-            max_tokens=16000,  # generous — long-form biz spec, Flash cheap, quality > cost
-            temperature=0.3,
-        ).text
-        biz = sanitize(biz_raw, lang=lang)
+        session.begin_specs(state_dump)
 
-        # Dev-версия: state + skill + хвост транскрипта. dev_coverage_qa уже внутри
-        # state.resources, так что промпт читает его оттуда. NO pending_decisions —
-        # все архитектурные развилки закрыты ранее на DEV_COVERAGE фазе.
-        dev_payload = {
-            "state": state_dump,
-            "transcript_tail": transcript_tail,
-        }
-        dev_raw = self._generate_dev_spec(dev_payload, skill_content, lang=lang)
-        # На dev_raw применяем только подмену "разработчик" → "исполнитель",
-        # но НЕ полный sanitize: технические термины (API, webhook, endpoint)
-        # в тех-плане легитимны.
-        dev = strip_dev_mentions(dev_raw)
+        if not session.business_spec:
+            # Бизнес-версия: только state, sanitize на выходе. Имя «разработчик» в финал
+            # точно не должно просочиться (поэтому sanitize, а не только промпт).
+            biz_raw = self.llm.complete(
+                system=BUSINESS_SPEC_PROMPT[lang],
+                messages=[{"role": "user", "content": state_json}],
+                max_tokens=16000,  # generous — long-form biz spec, Flash cheap, quality > cost
+                temperature=0.3,
+            ).text or ""
+            session.business_spec = sanitize(biz_raw, lang=lang).strip() or None
 
-        violations = check_variant_blocks(dev, lang=lang)
+        if not session.dev_spec:
+            # Dev-версия: state + skill + хвост транскрипта. dev_coverage_qa уже внутри
+            # state.resources, так что промпт читает его оттуда. NO pending_decisions —
+            # все архитектурные развилки закрыты ранее на DEV_COVERAGE фазе.
+            dev_payload = {
+                "state": state_dump,
+                "transcript_tail": transcript_tail,
+            }
+            dev_raw = self._generate_dev_spec(dev_payload, skill_content, lang=lang)
+            # На dev_raw применяем только подмену "разработчик" → "исполнитель",
+            # но НЕ полный sanitize: технические термины (API, webhook, endpoint)
+            # в тех-плане легитимны.
+            session.dev_spec = strip_dev_mentions(dev_raw).strip() or None
+
+        retry = session.pending_specs(clarity=False)
+        if retry:
+            return retry
+        violations = check_variant_blocks(session.dev_spec, lang=lang)
         if violations:
             session.rule_violations.extend(violations)
 
-        session.business_spec = biz
-        session.dev_spec = dev
         session.state.conversation.phase = Phase.DONE
         if session.state.conversation.ended_at is None:
             session.state.conversation.ended_at = datetime.now(timezone.utc)
@@ -1677,9 +1674,8 @@ def _parse_question_verdict(text: str) -> dict:
     end = raw.rfind("}")
     if start != -1 and end > start:
         try:
-            parsed = json.loads(raw[start:end + 1])
-            if isinstance(parsed, dict):
-                return parsed
+            # The slice starts with "{", so successful decoding yields an object.
+            return json.loads(raw[start:end + 1])
         except json.JSONDecodeError:
             pass
     # Truncation-tolerant fallback.
@@ -1735,9 +1731,8 @@ def _parse_memory_verdict(text: str) -> dict:
     end = raw.rfind("}")
     if start != -1 and end > start:
         try:
-            parsed = json.loads(raw[start:end + 1])
-            if isinstance(parsed, dict):
-                return parsed
+            # The slice starts with "{", so successful decoding yields an object.
+            return json.loads(raw[start:end + 1])
         except json.JSONDecodeError:
             pass
     return {"retractions": [], "preferences": [], "_parse_error": True}
@@ -1773,9 +1768,8 @@ def _parse_scan_verdict(text: str) -> dict:
     end = raw.rfind("}")
     if end > start:
         try:
-            parsed = json.loads(raw[start:end + 1])
-            if isinstance(parsed, dict):
-                return parsed
+            # The slice starts with "{", so successful decoding yields an object.
+            return json.loads(raw[start:end + 1])
         except json.JSONDecodeError:
             pass  # fall through to truncation-tolerant parse
 

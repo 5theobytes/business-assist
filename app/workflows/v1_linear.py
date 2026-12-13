@@ -82,17 +82,12 @@ class LinearFunnelWorkflow(Workflow):
         )
         text = resp.text
         session.append("assistant", text)
-        # Heuristic: when the assistant produces both spec headers, mark done
-        # and split the combined output into the two spec fields.
-        if "Implementation Spec" in text and "Что мы делаем — простыми словами" in text:
+        # Both sections must have content before the client can show a completed session.
+        biz_part, header, dev_body = text.partition("# Implementation Spec")
+        biz_part = biz_part.rstrip("- \n")
+        biz_body = biz_part.partition("Что мы делаем — простыми словами")[2]
+        if biz_body.strip() and dev_body.strip():
+            session.business_spec = biz_part
+            session.dev_spec = header + dev_body.rstrip()
             session.state.conversation.phase = Phase.DONE
-            # split on the dev-spec header
-            idx = text.find("# Implementation Spec")
-            if idx > 0:
-                biz_part = text[:idx].rstrip()
-                dev_part = text[idx:].rstrip()
-                # strip optional separator
-                biz_part = biz_part.rstrip("- \n")
-                session.business_spec = biz_part
-                session.dev_spec = dev_part
         return text

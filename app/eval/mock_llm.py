@@ -76,15 +76,14 @@ def _extract_patch(user_text: str, prev_bot_text: str = "") -> dict:
     if any(p in bot for p in ["идеальный", "как должен выглядеть", "одной фразой",
                                 "что должно стать иначе", "после внедрения"]):
         pb["desired_outcome"] = user_text.strip()
-    if any(p in bot for p in ["метрик", "как поймём", "какая цифра"]):
+    if "\n" not in bot and any(p in bot for p in ("метрик", "как поймём", "какая цифра", "как понять что получилось",
+                              "по чему", "что должно измениться в цифрах")):
         pb["success_metric"] = user_text.strip()
-    if "не делаем" in bot or "точно не нужно" in bot or "не надо" in bot:
-        # split by ; or , after "точно не:" prefix
-        m = re.search(r"точно не[:\-—\s]+(.+)", txt)
-        if m:
-            items = [s.strip() for s in re.split(r"[;,]", m.group(1)) if s.strip()]
-            if items:
-                pb["out_of_scope"] = items
+    # An explicit list of exclusions is not a list of integrations.
+    excluded = re.match(r"\s*(?:точно не|не делаем|не нужно|не надо)[:—\s-]+(.+)", user_text, re.I)
+    if excluded:
+        pb["out_of_scope"] = [s.strip() for s in re.split(r"[;,]", excluded[1]) if s.strip()]
+        return patch
     if any(p in bot for p in ["что для вас сейчас главное", "что главное", "что важнее"]):
         if "время" in txt:
             pb["primary_value"] = "time"
@@ -162,10 +161,9 @@ def _extract_patch(user_text: str, prev_bot_text: str = "") -> dict:
         if m:
             pb["desired_outcome"] = m.group(1).strip()
 
-    # success metric
-    m = re.search(r"(?:0|не\s*более|не\s*больше)\s+\S+\s+\S+", user_text.lower())
-    if m:
-        pb["success_metric"] = m.group(0)
+    # Never infer acceptance criteria from an isolated digit in a price.
+    if re.match(r"^(?:0\s+(?:минут|пропущенн)|не\s+(?:терять\s+)?(?:более|больше)\s+\d)", txt):
+        pb["success_metric"] = user_text.strip()
 
     # out_of_scope
     if "не делаем" in txt or "точно не" in txt or "не нужно" in txt or "не надо" in txt:

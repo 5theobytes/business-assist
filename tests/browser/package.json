@@ -1,0 +1,12 @@
+{
+  "name": "business-assist-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node --test browser.test.cjs"
+  },
+  "devDependencies": {
+    "istanbul-lib-coverage": "3.2.2",
+    "istanbul-lib-instrument": "6.0.3",
+    "playwright": "1.62.1"
+  }
+}

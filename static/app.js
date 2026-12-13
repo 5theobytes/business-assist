@@ -102,6 +102,8 @@ async function startFreshSession() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     const data = await res.json();
     sessionId = data.session_id;
+    chat.replaceChildren();
+    form.reset();
     addBubble("bot", data.greeting);
     setStatus(t("chat.status.ready_fresh"));
     sendBtn.disabled = false;
@@ -203,7 +205,8 @@ function renderPaymentCta(url) {
 }
 
 async function sendMessage(text, comment) {
-  if (!sessionId) return;
+  if (!sessionId || sendBtn.disabled) return;
+  let done = false;
   addBubble("user", text);
   if (comment) addBubble("user-comment", "💬 " + comment);
   const typing = addBubble("bot", t("chat.typing"), { typing: true });
@@ -233,7 +236,7 @@ async function sendMessage(text, comment) {
       }
       if (data.done) {
         renderPaymentCta(data.payment_cta_url || null);
-        sendBtn.disabled = true;
+        done = true;
         setStatus(t("chat.status.done"));
       }
     }
@@ -242,13 +245,14 @@ async function sendMessage(text, comment) {
     addBubble("bot", t("chat.error.network_bubble") + err.message);
     setStatus(t("chat.error.network_status"), true);
   } finally {
-    sendBtn.disabled = false;
+    sendBtn.disabled = done;
     input.focus();
   }
 }
 
 form.addEventListener("submit", (e) => {
   e.preventDefault();
+  if (sendBtn.disabled) return;
   const text = input.value.trim();
   const comment = (commentInput && commentInput.value.trim()) || "";
   if (!text) return;

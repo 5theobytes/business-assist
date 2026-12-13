@@ -37,7 +37,8 @@ def test_full_match_scores_high():
     biz = "## Зачем\nx\n## Главная цель\nx\n## Как сейчас\nx\n## Как будет\nx\n## Что мы НЕ делаем\nx"
     dev = (
         "## Goal\nx\n## Functional requirements\nx\n## Architecture sketch\nx\n"
-        "## Integrations\nx\n## Acceptance criteria\nx\n## Out of scope\nx\n"
+        f"## Integrations\nx\n## Acceptance criteria\n{gt.success_metric}\n"
+        f"## Out of scope\n{' '.join(gt.out_of_scope)}\n"
         "## Resources\nx\n## Open questions\nx\n"
         f"channels: {' '.join(gt.channels)}; tools: {' '.join(gt.tools_in_use)};"
         f" {gt.success_metric}; {' '.join(gt.out_of_scope)}"

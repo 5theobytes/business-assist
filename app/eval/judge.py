@@ -105,12 +105,16 @@ def _dev_spec_quality(dev_spec: str | None, gt: GroundTruth) -> tuple[float, dic
         facts.append(ch.lower() in dev_spec.lower())
     for tool in gt.tools_in_use:
         facts.append(tool.lower() in dev_spec.lower())
-    if gt.success_metric:
-        # check at least 2 keywords match
-        kws = [k for k in re.split(r"\W+", gt.success_metric.lower()) if len(k) > 3]
-        facts.append(sum(1 for k in kws if k in dev_spec.lower()) >= 2)
-    if gt.out_of_scope:
-        facts.append(any(x.lower() in dev_spec.lower() for x in gt.out_of_scope))
+    # Offline personas have explicit ground truth. Check the promised outputs
+    # in their own sections, not incidental mentions elsewhere in the spec.
+    def section(title):
+        return dev_spec.partition("## " + title)[2].split("\n## ", 1)[0].casefold()
+
+    metric_ok = gt.success_metric.casefold() in section("Acceptance criteria")
+    scope_ok = all(item.casefold() in section("Out of scope") for item in gt.out_of_scope)
+    facts.extend([metric_ok, scope_ok])
+    if not metric_ok or not scope_ok:
+        return 0.0, {"metric_ok": metric_ok, "scope_ok": scope_ok, "sections_score": section_score}
     fact_score = sum(facts) / max(1, len(facts))
 
     score = 0.5 * section_score + 0.5 * fact_score
@@ -170,6 +174,9 @@ def score_simulation(result: SimulationResult, gt: GroundTruth) -> HeuristicScor
     cov_b = _coverage(pb, gt_b, list(gt_b))
     cov_r = _coverage(pr, gt_r, list(gt_r))
     dev_q, dev_d = _dev_spec_quality(result.dev_spec, gt)
+    if result.workflow_name == "v4" and not (result.clarity_doc or "").strip():
+        dev_q = 0.0
+        dev_d["missing_clarity_doc"] = True
     biz_q, biz_d = _biz_spec_friendliness(result.business_spec)
     eff, eff_d = _efficiency(result)
     oqd, oqd_d = _one_q_discipline(result)

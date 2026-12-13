@@ -112,8 +112,8 @@ def main():
 
     competition = run_competition(args.workflows, chosen, max_turns=args.max_turns)
 
-    RUNS_DIR.mkdir(exist_ok=True)
     out = Path(args.out)
+    out.parent.mkdir(exist_ok=True, parents=True)
     write_report(competition, out)
 
     # Also dump raw transcripts as JSON for offline inspection.
@@ -126,6 +126,7 @@ def main():
                     "transcript": competition["results"][wf][p.name].transcript,
                     "final_state": competition["results"][wf][p.name].final_state,
                     "business_spec": competition["results"][wf][p.name].business_spec,
+                    "clarity_doc": competition["results"][wf][p.name].clarity_doc,
                     "dev_spec": competition["results"][wf][p.name].dev_spec,
                     "turn_count": competition["results"][wf][p.name].turn_count,
                     "completed": competition["results"][wf][p.name].completed,
@@ -136,8 +137,8 @@ def main():
             for wf in args.workflows
         },
     }
-    (RUNS_DIR / "raw.json").write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"wrote {out} and {RUNS_DIR / 'raw.json'}")
+    (out.parent / "raw.json").write_text(json.dumps(raw, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"wrote {out} and {out.parent / 'raw.json'}")
 
 
 if __name__ == "__main__":

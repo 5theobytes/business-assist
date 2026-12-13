@@ -130,7 +130,7 @@ def _parse_gender(text: str) -> str | None:
     return None
 
 
-def _parse_sector(text: str) -> str | None:
+def _parse_sector(text: str) -> str:
     t = text.lower()
     if "услуг" in t or "салон" in t or "клиник" in t or "мастер" in t:
         return "services"
@@ -160,7 +160,7 @@ def _parse_team_size(text: str) -> int | None:
     return None
 
 
-def _parse_time_eater(text: str) -> str | None:
+def _parse_time_eater(text: str) -> str:
     t = text.lower()
     if "клиент" in t or "общени" in t or "входящ" in t or "заявк" in t:
         return "client_comms"
@@ -187,26 +187,23 @@ def _apply_screening_answer(state, turn_count: int, user_text: str) -> None:
             state.profile.gender = v
     elif turn_count == 3:  # sector
         v = _parse_sector(user_text)
-        if v:
-            state.profile.sector = v
-            # also seed a coarse business_type
-            if not state.point_a.business_type:
-                state.point_a.business_type = {
-                    "services": "услуги",
-                    "goods": "товары",
-                    "online_education": "онлайн-обучение / контент",
-                    "production": "производство",
-                    "b2b": "B2B",
-                    "other": "другое",
-                }.get(v, "другое")
+        state.profile.sector = v
+        # also seed a coarse business_type
+        if not state.point_a.business_type:
+            state.point_a.business_type = {
+                "services": "услуги",
+                "goods": "товары",
+                "online_education": "онлайн-обучение / контент",
+                "production": "производство",
+                "b2b": "B2B",
+                "other": "другое",
+            }.get(v, "другое")
     elif turn_count == 4:  # team size
         v = _parse_team_size(user_text)
         if v is not None:
             state.point_a.team_size = v
     elif turn_count == 5:  # time eater
-        v = _parse_time_eater(user_text)
-        if v:
-            state.profile.time_eater = v
+        state.profile.time_eater = _parse_time_eater(user_text)
 
 
 JTBD_TRANSITION = (
@@ -329,6 +326,9 @@ class MomTestJTBDWorkflow(Workflow):
 
         prev_phase = session.state.conversation.phase
         new_phase = session.state.next_phase()
+        if new_phase == Phase.DONE and prev_phase != Phase.DONE:
+            # Keep the session in review until both documents are available.
+            return self._emit_specs(session)
         session.state.conversation.phase = new_phase
         phase_changed = new_phase != prev_phase
 
@@ -338,9 +338,6 @@ class MomTestJTBDWorkflow(Workflow):
             session.append("assistant", text)
             session.state.conversation.last_summary_turn = session.state.conversation.turn_count
             return text
-
-        if new_phase == Phase.DONE and prev_phase != Phase.DONE:
-            return self._emit_specs(session)
 
         turns_since_summary = (
             session.state.conversation.turn_count - session.state.conversation.last_summary_turn
@@ -418,21 +415,28 @@ class MomTestJTBDWorkflow(Workflow):
             return "уточним по ходу"
 
     def _emit_specs(self, session: WorkflowSession) -> str:
-        state_json = json.dumps(session.state.model_dump(mode="json"), ensure_ascii=False, indent=2)
-        biz = self.llm.complete(
-            system=BUSINESS_SPEC_PROMPT[_LANG],
-            messages=[{"role": "user", "content": state_json}],
-            max_tokens=1500,
-            temperature=0.3,
-        ).text
-        dev = self.llm.complete(
-            system=DEV_SPEC_PROMPT[_LANG],
-            messages=[{"role": "user", "content": state_json}],
-            max_tokens=2500,
-            temperature=0.2,
-        ).text
-        session.business_spec = biz
-        session.dev_spec = dev
+        state_dump = session.state.model_dump(mode="json")
+        state_json = json.dumps(state_dump, ensure_ascii=False, indent=2)
+        session.begin_specs(state_dump)
+        if not session.business_spec:
+            biz = self.llm.complete(
+                system=BUSINESS_SPEC_PROMPT[_LANG],
+                messages=[{"role": "user", "content": state_json}],
+                max_tokens=1500,
+                temperature=0.3,
+            ).text
+            session.business_spec = (biz or "").strip() or None
+        if not session.dev_spec:
+            dev = self.llm.complete(
+                system=DEV_SPEC_PROMPT[_LANG],
+                messages=[{"role": "user", "content": state_json}],
+                max_tokens=2500,
+                temperature=0.2,
+            ).text
+            session.dev_spec = (dev or "").strip() or None
+        retry = session.pending_specs()
+        if retry:
+            return retry
         session.state.conversation.phase = Phase.DONE
         if session.state.conversation.ended_at is None:
             session.state.conversation.ended_at = datetime.now(timezone.utc)

@@ -528,11 +528,7 @@ class ClarityWorkflow(Workflow):
         session.state.conversation.phase = new_phase
         phase_changed = new_phase != prev_phase
 
-        # 3. DONE transition
-        if new_phase == Phase.DONE and prev_phase != Phase.DONE:
-            return self._emit_specs(session)
-
-        # 3b. ANALYSIS entry
+        # 3. ANALYSIS entry
         if new_phase == Phase.ANALYSIS and prev_phase != Phase.ANALYSIS:
             return self._handle_analysis_turn(session, user_message)
 
@@ -602,23 +598,22 @@ class ClarityWorkflow(Workflow):
             max_tokens=8000,
             temperature=0.0,
         )
-        if resp.tool_use:
-            name = resp.tool_use.get("name")
-            input_data = resp.tool_use.get("input") or {}
+        # Anthropic exposes all calls in order. The normalized tool_use
+        # mirrors the last block and must not be applied a second time.
+        calls = [
+            {"name": block.name, "input": block.input}
+            for block in (getattr(resp.raw, "content", None) or [])
+            if getattr(block, "type", None) == "tool_use"
+        ]
+        if resp.tool_use and resp.tool_use not in calls:
+            calls.append(resp.tool_use)
+        for call in calls:
+            name = call.get("name")
+            input_data = call.get("input") or {}
             if name == "update_state":
                 _merge_patch(session.state, input_data)
             elif name == "log_decision":
                 self._record_decision(session, input_data)
-
-        # Handle multi-tool responses from raw if available
-        raw = resp.raw
-        if raw and hasattr(raw, "content"):
-            for block in raw.content:
-                if getattr(block, "type", None) == "tool_use":
-                    if block.name == "log_decision":
-                        self._record_decision(session, block.input or {})
-                    elif block.name == "update_state" and resp.tool_use.get("name") != "update_state":
-                        _merge_patch(session.state, block.input or {})
 
         # Update clarity scores
         sol = session.state.solution
@@ -1014,21 +1009,19 @@ class ClarityWorkflow(Workflow):
             return text
 
         # Validate recommended: ensure exactly one option is marked recommended
-        if options:
-            has_recommended = any(opt.get("recommended") for opt in options)
-            if not has_recommended:
-                # Mark first option as recommended by default
-                options[0]["recommended"] = True
-            else:
-                # Ensure only ONE is marked recommended (keep first found)
-                found_first = False
-                for opt in options:
-                    if opt.get("recommended"):
-                        if found_first:
-                            opt["recommended"] = False
-                        else:
-                            found_first = True
-
+        has_recommended = any(opt.get("recommended") for opt in options)
+        if not has_recommended:
+            # Mark first option as recommended by default
+            options[0]["recommended"] = True
+        else:
+            # Ensure only ONE is marked recommended (keep first found)
+            found_first = False
+            for opt in options:
+                if opt.get("recommended"):
+                    if found_first:
+                        opt["recommended"] = False
+                    else:
+                        found_first = True
         session.state.solution.offered_options = options
         message = self._render_options_message(options, verdict.get("intro") or "", more=more, lang=lang)
         text = self._postprocess_reply(session, message, skip_localize=True)
@@ -1294,46 +1287,50 @@ class ClarityWorkflow(Workflow):
         transcript_tail = session.transcript[-20:]
         skill_content = load_skill("triple-spec-writer")
 
-        # Output A — Clarity Document
-        clarity_raw = self.llm.complete(
-            system=CLARITY_DOC_PROMPT[lang] + "\n\n---\n\n" + skill_content,
-            messages=[{"role": "user", "content": state_json}],
-            max_tokens=12000,
-            temperature=0.4,
-        ).text or ""
-        clarity_doc = sanitize(clarity_raw, lang=lang)
+        session.begin_specs(state_dump)
 
-        # Output B — Developer Brief
-        brief_raw = self.llm.complete(
-            system=DEV_BRIEF_PROMPT[lang] + "\n\n---\n\n" + skill_content,
-            messages=[{"role": "user", "content": state_json}],
-            max_tokens=12000,
-            temperature=0.3,
-        ).text or ""
-        biz_spec = sanitize(brief_raw, lang=lang)
+        if not session.clarity_doc:
+            # Output A — Clarity Document
+            clarity_raw = self.llm.complete(
+                system=CLARITY_DOC_PROMPT[lang] + "\n\n---\n\n" + skill_content,
+                messages=[{"role": "user", "content": state_json}],
+                max_tokens=12000,
+                temperature=0.4,
+            ).text or ""
+            session.clarity_doc = sanitize(clarity_raw, lang=lang).strip() or None
 
-        # Output C — Technical Specification
-        dev_payload = {
-            "state": state_dump,
-            "transcript_tail": transcript_tail,
-        }
-        dev_system = DEV_SPEC_PROMPT[lang] + "\n\n---\n\n# Skill: triple-spec-writer\n\n" + skill_content
-        dev_raw = self.llm.complete(
-            system=dev_system,
-            messages=[{"role": "user", "content": json.dumps(dev_payload, ensure_ascii=False, indent=2)}],
-            max_tokens=20000,
-            temperature=0.2,
-        ).text or ""
-        dev_spec = strip_dev_mentions(dev_raw)
+        if not session.business_spec:
+            # Output B — Developer Brief
+            brief_raw = self.llm.complete(
+                system=DEV_BRIEF_PROMPT[lang] + "\n\n---\n\n" + skill_content,
+                messages=[{"role": "user", "content": state_json}],
+                max_tokens=12000,
+                temperature=0.3,
+            ).text or ""
+            session.business_spec = sanitize(brief_raw, lang=lang).strip() or None
 
-        violations = check_variant_blocks(dev_spec, lang=lang)
+        if not session.dev_spec:
+            # Output C — Technical Specification
+            dev_payload = {
+                "state": state_dump,
+                "transcript_tail": transcript_tail,
+            }
+            dev_system = DEV_SPEC_PROMPT[lang] + "\n\n---\n\n# Skill: triple-spec-writer\n\n" + skill_content
+            dev_raw = self.llm.complete(
+                system=dev_system,
+                messages=[{"role": "user", "content": json.dumps(dev_payload, ensure_ascii=False, indent=2)}],
+                max_tokens=20000,
+                temperature=0.2,
+            ).text or ""
+            session.dev_spec = strip_dev_mentions(dev_raw).strip() or None
+
+        retry = session.pending_specs(clarity=True)
+        if retry:
+            return retry
+        violations = check_variant_blocks(session.dev_spec, lang=lang)
         if violations:
             session.rule_violations.extend(violations)
 
-        # Store all three
-        session.clarity_doc = clarity_doc
-        session.business_spec = biz_spec
-        session.dev_spec = dev_spec
         session.state.conversation.phase = Phase.DONE
         if session.state.conversation.ended_at is None:
             session.state.conversation.ended_at = datetime.now(timezone.utc)
